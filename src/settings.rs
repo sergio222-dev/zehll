@@ -106,6 +106,7 @@ fn open(bar: &mut Bar) -> Task<Message> {
         crate::close_calendar(bar),
         crate::close_media(bar),
         crate::close_system(bar),
+        crate::close_weather(bar),
         crate::close_launcher(bar),
         Task::done(Message::HideTooltip),
         task,

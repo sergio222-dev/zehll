@@ -230,10 +230,11 @@ struct Bar {
     usage: usage::Usage,
     // System monitor sub-panel and its click catcher.
     system_popover: Option<OpenPanel>,
-    // Weather settings, the last report and the weather popover with its click catcher.
-    weather_settings: weather::Settings,
+    // The last weather report and the weather popover with its click catcher; settings live in `config.weather`.
     weather: weather::Weather,
     weather_popover: Option<OpenPanel>,
+    // When the weather popover last closed, so hovering the pill right after does not reopen it.
+    weather_closed_at: Option<Instant>,
     // Cover art URL last requested and its image once loaded.
     media_art_url: String,
     media_art: Option<image::Handle>,
@@ -380,9 +381,9 @@ impl Bar {
             media_popover: None,
             usage: usage::Usage::default(),
             system_popover: None,
-            weather_settings: weather::Settings::default(),
             weather: weather::Weather::default(),
             weather_popover: None,
+            weather_closed_at: None,
             media_art_url: String::new(),
             media_art: None,
             media_seek: None,
@@ -548,8 +549,10 @@ enum Message {
     ToggleSystem,
     ToggleWeather,
     RefreshWeather,
-    // A weather fetch's report, `None` when it failed.
-    Weather(Option<weather::Report>),
+    // Hovering the weather pill; opens the popover when the config asks for it.
+    HoverWeather,
+    // A weather fetch's city and report, `None` when it failed.
+    Weather(String, Option<weather::Report>),
     ToggleLauncher,
     // Settings window (see settings.rs).
     ToggleSettings,
@@ -699,8 +702,8 @@ fn subscription(bar: &Bar) -> Subscription<Message> {
         ]),
         None => Subscription::none(),
     };
-    let weather = match bar.weather_settings.enabled {
-        true => time::every(bar.weather_settings.interval()).map(|_| Message::RefreshWeather),
+    let weather = match bar.config.weather.enabled {
+        true => time::every(bar.config.weather.interval()).map(|_| Message::RefreshWeather),
         false => Subscription::none(),
     };
     Subscription::batch([
@@ -753,12 +756,14 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
                 bar.theme_modified = modified;
                 bar.theme = theme::Theme::load();
             }
+            let before = bar.config.weather.clone();
             settings::reload_if_changed(bar);
+            let weather_task = apply_weather_config(bar, &before);
             if bar.tooltip.is_some() || bar.panel.is_some() {
                 bar.uptime = system::uptime().unwrap_or_default();
             }
             // Every step runs each second; none returns early and skips the ones after it.
-            let mut tasks = Vec::new();
+            let mut tasks = vec![weather_task];
             // The pill disappears under the pointer when its meeting starts, without a pointer exit.
             let meeting_tooltip = bar.tooltip.and_then(|id| bar.surfaces.get(&id));
             if matches!(meeting_tooltip, Some(Surface::Tooltip(Tooltip::Meeting)))
@@ -1148,7 +1153,18 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
             return if bar.weather_popover.is_some() { close_weather(bar) } else { open_weather(bar) };
         }
         Message::RefreshWeather => return refresh_weather(bar),
-        Message::Weather(report) => bar.weather.apply(report, Local::now()),
+        Message::HoverWeather => {
+            let reopening = bar.weather_closed_at.is_some_and(|closed| closed.elapsed() < PANEL_REOPEN_DELAY);
+            if bar.config.weather.hover && bar.weather_popover.is_none() && !reopening {
+                return open_weather(bar);
+            }
+        }
+        // A report for a city the config no longer names is dropped; its replacement is on the way.
+        Message::Weather(city, report) => {
+            if city == bar.config.weather.city {
+                bar.weather.apply(report, Local::now());
+            }
+        }
         Message::FocusWorkspace(workspace) => {
             hyprland::focus_workspace(workspace);
         }
@@ -1160,7 +1176,11 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
             return if bar.launcher_surface.is_some() { close_launcher(bar) } else { open_launcher(bar, launcher::Page::Home) };
         }
         Message::ToggleSettings => return settings::toggle(bar),
-        Message::Settings(message) => return settings::update(bar, message),
+        Message::Settings(message) => {
+            let before = bar.config.weather.clone();
+            let task = settings::update(bar, message);
+            return Task::batch([task, apply_weather_config(bar, &before)]);
+        }
         Message::ToggleLauncherPage(page) => {
             if bar.launcher_surface.is_none() {
                 return open_launcher(bar, page);
@@ -2683,6 +2703,7 @@ fn close_weather(bar: &mut Bar) -> Task<Message> {
     let Some(open) = bar.weather_popover.take() else {
         return Task::none();
     };
+    bar.weather_closed_at = Some(Instant::now());
     Task::batch([open.panel, open.catcher].map(|id| match bar.surfaces.contains_key(&id) {
         true => Task::done(Message::RemoveWindow(id)),
         false => Task::none(),
@@ -2691,11 +2712,28 @@ fn close_weather(bar: &mut Bar) -> Task<Message> {
 
 /// Fetches the weather in the background unless a fetch is already running or it is disabled.
 fn refresh_weather(bar: &mut Bar) -> Task<Message> {
-    if bar.weather.loading || !bar.weather_settings.enabled {
+    if bar.weather.loading || !bar.config.weather.enabled {
         return Task::none();
     }
     bar.weather.loading = true;
-    Task::perform(weather::fetch(weather::url(&bar.weather_settings.city)), Message::Weather)
+    let city = bar.config.weather.city.clone();
+    Task::perform(weather::fetch(weather::url(&city)), move |report| Message::Weather(city.clone(), report))
+}
+
+/// Follows a change of the weather config: a new city starts over with a fresh fetch,
+/// turning weather on fetches, turning it off closes the popover.
+fn apply_weather_config(bar: &mut Bar, before: &config::WeatherConfig) -> Task<Message> {
+    let after = &bar.config.weather;
+    if !after.enabled {
+        return close_weather(bar);
+    }
+    if !weather::needs_refetch(before, after) {
+        return Task::none();
+    }
+    if before.city != after.city {
+        bar.weather = weather::Weather::default();
+    }
+    refresh_weather(bar)
 }
 
 fn close_calendar(bar: &mut Bar) -> Task<Message> {

@@ -1,6 +1,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
@@ -24,6 +24,13 @@ pub struct WeatherConfig {
     pub interval_minutes: u32,
     /// Whether hovering the pill opens its popover; otherwise only a click does.
     pub hover: bool,
+}
+
+impl WeatherConfig {
+    /// Time between automatic weather refreshes, at least a minute.
+    pub fn interval(&self) -> Duration {
+        Duration::from_secs(u64::from(self.interval_minutes.max(1)) * 60)
+    }
 }
 
 impl Default for WeatherConfig {
@@ -120,6 +127,12 @@ pub fn path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weather_interval_is_in_minutes() {
+        let weather = WeatherConfig { interval_minutes: 15, ..WeatherConfig::default() };
+        assert_eq!(weather.interval(), std::time::Duration::from_secs(15 * 60));
+    }
 
     /// A fresh directory under the system temp dir; tests never touch `~/.config`.
     fn scratch(name: &str) -> PathBuf {
