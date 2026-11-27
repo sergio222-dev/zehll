@@ -9,6 +9,7 @@ mod brightness;
 mod cache;
 mod calc;
 mod clipboard;
+mod config;
 mod calendar;
 mod cava;
 mod dbus;
