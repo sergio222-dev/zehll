@@ -16,12 +16,16 @@ Test runner: `cargo test` (shared `CARGO_TARGET_DIR=/home/sergio/code/zehll/targ
 
 ## Tasks
 
-- T1 S1–S4 weather service, pill, popover, docs — delegated (parallel unit A, worktree `zehll-worktrees/weather`) — pending
-- T2 S5–S6 config module and settings window, docs — delegated (parallel unit B, worktree `zehll-worktrees/settings`) — pending
-- T3 S7 seam: rebase settings onto weather, wire config → weather, full suite — inline — pending
+- T1 S1–S4 weather service, pill, popover, docs — delegated (parallel unit A, worktree `zehll-worktrees/weather`) — done, 2adbd7e
+- T2 S5–S6 config module and settings window, docs — delegated (parallel unit B, worktree `zehll-worktrees/settings`) — done, rebased onto feat/weather
+- T3 S7 seam: rebase settings onto weather, wire config → weather, full suite — inline — done, 517c894
 
 ## Log
 
 - L1 (2026-11-27) "se quiere agregar un weather indicator en la barra, la idea es saber como lo hace qs -c ii, tambien tal vez empezar una pantalla de configuracion como lo hace tambien qs -c ii, habria que actualizar el artifact"
 - L2 (2026-11-27) Artboards Weather.dc.html and Settings.dc.html added to the Zehll Bar Design artifact. User: "se ve bien el diseño, puedes trabajar en paralelo con git worktree? la idea es que apunten al mismo target directory asi no se sobresatura mi cpu, coordinar los tiempos de espera para que cada agente espera y test"
 - L3 Route: T1 and T2 are independent units with disjoint new modules (several files each), launched together in separate worktrees (Writer trigger a). Both edit `src/main.rs`; the parent resolves that at T3.
+- L4 T1 (writer A): weather.rs, pill after the agent indicator, popover like the media one, docs/weather.md. RED 7/9 failing on stubs, GREEN 9/9; `cargo test` 246/246. Hover left for T3.
+- L5 T2 (writer B): config.rs (serde_json Value, atomic save, unknown keys kept, mtime reload on the 1 s Tick), settings.rs window toggled by `zehll:settingsToggle` and the side panel gear, docs/settings.md. RED 6/8 failing on stubs, GREEN; `cargo test` 246/246. Both builds shared `CARGO_TARGET_DIR=/home/sergio/code/zehll/target`; cargo's build-directory lock serialized them.
+- L6 T3: rebased feat/settings onto feat/weather (conflicts only in close batches of main.rs, both sides kept). weather::Settings removed in favor of config::WeatherConfig (+ `interval()`); `needs_refetch` decides refetch on city change or enable; `Message::Weather` carries its city so late replies for an old city are dropped; hover opens via `HoverWeather` with a 400 ms reopen guard; settings window closes the weather popover. RED (compile) then GREEN `cargo test` 256/256; clippy only the 2 old warnings (notifications.rs:65, tray.rs:168). NOT tested live: no surface was launched.
+- L7 (2026-12-26) Rebased both branches onto main after #62 and #63 (conflicts: the bar's center group, kept #62's layout plus the weather pill; the README feature list, kept both lines). `cargo test`: feat/weather 247/247, feat/settings 257/257; clippy only the 2 old warnings. Live: the pill shows icon and temperature on the bar. NOT tested live: weather popover, settings window.
