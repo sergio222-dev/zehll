@@ -16,6 +16,8 @@ pub enum Shortcut {
     PanelToggle,
     MeetingTest,
     LauncherToggle,
+    /// The settings window.
+    SettingsToggle,
     /// The release of a SUPER tap: the Hyprland config arms it on SUPER, cancels it on any
     /// other key and sends it from a release bind, which reaches Zehll as `released`.
     LauncherTap,
@@ -35,10 +37,11 @@ pub enum Shortcut {
 }
 
 impl Shortcut {
-    const ALL: [Shortcut; 11] = [
+    const ALL: [Shortcut; 12] = [
         Shortcut::PanelToggle,
         Shortcut::MeetingTest,
         Shortcut::LauncherToggle,
+        Shortcut::SettingsToggle,
         Shortcut::LauncherTap,
         Shortcut::Screenshot,
         Shortcut::Wallpapers,
@@ -54,6 +57,7 @@ impl Shortcut {
             Shortcut::PanelToggle => "panelToggle",
             Shortcut::MeetingTest => "meetingTest",
             Shortcut::LauncherToggle => "launcherToggle",
+            Shortcut::SettingsToggle => "settingsToggle",
             Shortcut::LauncherTap => "launcherTap",
             Shortcut::Screenshot => "screenshot",
             Shortcut::Wallpapers => "wallpapers",
@@ -70,6 +74,7 @@ impl Shortcut {
             Shortcut::PanelToggle => "Toggle the side panel",
             Shortcut::MeetingTest => "Show a test meeting alert",
             Shortcut::LauncherToggle => "Toggle the app launcher",
+            Shortcut::SettingsToggle => "Toggle the settings window",
             Shortcut::LauncherTap => "Toggle the app launcher when released (SUPER tap)",
             Shortcut::Screenshot => "Snip a zone of the screen",
             Shortcut::Wallpapers => "Toggle the launcher on its Wallpapers page",

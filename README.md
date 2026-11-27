@@ -19,6 +19,7 @@ Zehll is inspired by the `ii` (illogical-impulse) shell from [end-4/dots-hyprlan
 - [Screen snip](docs/screen-snip.md) in the style of ii's region selector: freeze the screen, pick a window or drag a zone, copy, save or edit it.
 - [Wallpapers](docs/wallpapers.md) with ii's workspace parallax, launcher pages to pick them with their accent color and to search Wallhaven, and colors from matugen.
 - [Volume indicator](docs/volume-osd.md): shows the volume for a moment when it changes from the keyboard, a headset or an app.
+- [Settings window](docs/settings.md) backed by `~/.config/zehll/config.json`, reloaded live when the file changes.
 - One bar per monitor.
 - [Material 3 theme](docs/theme.md) loaded from a matugen-generated file and reloaded live when it changes.
 
@@ -37,6 +38,7 @@ Zehll is inspired by the `ii` (illogical-impulse) shell from [end-4/dots-hyprlan
 | [Screen snip](docs/screen-snip.md) | The shortcut, picking and dragging zones, copy, save and edit |
 | [Wallpapers](docs/wallpapers.md) | The parallax, the Wallpapers and Wallhaven pages and the accent color |
 | [Volume indicator](docs/volume-osd.md) | When it shows and hides, boost and mute |
+| [Settings](docs/settings.md) | The shortcut, the settings window and the `config.json` keys |
 | [Theme](docs/theme.md) | Colors from matugen, the embedded fonts and MonoLisa |
 | [System tray](docs/system-tray.md) | How Zehll shares the tray watcher with other shells |
 
@@ -60,6 +62,7 @@ Some features use optional tools; each page lists its own:
 | [Screen snip](docs/screen-snip.md#requirements) | grim, wl-copy, swappy, xdg-user-dir |
 | [Wallpapers](docs/wallpapers.md#requirements) | matugen, xdg-user-dir, curl |
 | [Volume indicator](docs/volume-osd.md#requirements) | pactl, wpctl |
+| [Settings](docs/settings.md#requirements) | xdg-open |
 | [Theme](docs/theme.md#requirements) | matugen, MonoLisa Code |
 
 ## Build and run

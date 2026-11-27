@@ -36,6 +36,7 @@ mod panel;
 mod pomodoro;
 mod popup;
 mod shape;
+mod settings;
 mod shortcuts;
 mod snip;
 mod state;
@@ -259,6 +260,10 @@ struct Bar {
     wallpaper_preparing: bool,
     // Volume indicator shown when the output's volume or mute changes.
     osd: osd::Osd,
+    // User settings from config.json, its mtime for live reloads, and the settings window.
+    config: config::Config,
+    config_modified: Option<SystemTime>,
+    settings: settings::Settings,
 }
 
 struct Popup {
@@ -275,6 +280,7 @@ enum Surface {
     System,
     Weather,
     Launcher,
+    Settings,
     Snip,
     // A monitor's wallpaper, by monitor name.
     Wallpaper(String),
@@ -315,6 +321,9 @@ impl Bar {
             monitors: Vec::new(),
             workspaces: HashMap::new(),
             theme_modified: theme::modified(),
+            config: config::Config::load(),
+            config_modified: config::modified(),
+            settings: settings::Settings::default(),
             window: hyprland::active_window().unwrap_or_default(),
             now: Local::now(),
             uptime: Duration::ZERO,
@@ -542,6 +551,9 @@ enum Message {
     // A weather fetch's report, `None` when it failed.
     Weather(Option<weather::Report>),
     ToggleLauncher,
+    // Settings window (see settings.rs).
+    ToggleSettings,
+    Settings(settings::Msg),
     LauncherQuery(String),
     LauncherNav(launcher::Nav),
     LauncherActivate(usize),
@@ -703,6 +715,7 @@ fn subscription(bar: &Bar) -> Subscription<Message> {
             shortcuts::Shortcut::PanelToggle => Message::TogglePanel,
             shortcuts::Shortcut::MeetingTest => Message::MeetingTest,
             shortcuts::Shortcut::LauncherToggle | shortcuts::Shortcut::LauncherTap => Message::ToggleLauncher,
+            shortcuts::Shortcut::SettingsToggle => Message::ToggleSettings,
             shortcuts::Shortcut::Screenshot => Message::ToggleSnip,
             shortcuts::Shortcut::Wallpapers => Message::ToggleLauncherPage(launcher::Page::Wallpapers),
             shortcuts::Shortcut::WallpaperRandom => Message::RandomWallpaper,
@@ -719,6 +732,7 @@ fn subscription(bar: &Bar) -> Subscription<Message> {
         window::close_events().map(Message::WindowClosed),
         window::open_events().map(Message::WindowOpened),
         launcher_keys,
+        settings::keys(bar),
         panel,
         calendar_keys,
         ring,
@@ -739,6 +753,7 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
                 bar.theme_modified = modified;
                 bar.theme = theme::Theme::load();
             }
+            settings::reload_if_changed(bar);
             if bar.tooltip.is_some() || bar.panel.is_some() {
                 bar.uptime = system::uptime().unwrap_or_default();
             }
@@ -958,6 +973,9 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
             if bar.weather_popover.as_ref().is_some_and(|open| open.panel == id || open.catcher == id) {
                 return close_weather(bar);
             }
+            if settings::owns(bar, id) {
+                return settings::close(bar);
+            }
             // The compositor dropped one selector surface: the snip is over on every monitor.
             if bar.snips.remove(&id).is_some() {
                 return close_snip(bar);
@@ -979,7 +997,7 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
         }
         // Sent by the click catcher, which the panel and the popovers use.
         Message::ClosePanel => {
-            return Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), close_weather(bar), close_launcher(bar)]);
+            return Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), close_weather(bar), close_launcher(bar), settings::close(bar)]);
         }
         Message::Key(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
             if bar.calendar.is_some() || bar.media_popover.is_some() || bar.system_popover.is_some() || bar.weather_popover.is_some() {
@@ -1141,6 +1159,8 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
         Message::ToggleLauncher => {
             return if bar.launcher_surface.is_some() { close_launcher(bar) } else { open_launcher(bar, launcher::Page::Home) };
         }
+        Message::ToggleSettings => return settings::toggle(bar),
+        Message::Settings(message) => return settings::update(bar, message),
         Message::ToggleLauncherPage(page) => {
             if bar.launcher_surface.is_none() {
                 return open_launcher(bar, page);
@@ -2171,7 +2191,7 @@ fn open_launcher(bar: &mut Bar, page: launcher::Page) -> Task<Message> {
     .chain(Task::done(Message::NewLayerShell { settings: surface, id: open.panel }))
     .chain(page_task);
     bar.launcher_surface = Some(open);
-    Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), close_weather(bar), Task::done(Message::HideTooltip), task, load_apps()])
+    Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), close_weather(bar), settings::close(bar), Task::done(Message::HideTooltip), task, load_apps()])
 }
 
 /// Closes every popover, then freezes the monitors; the selector opens with the frames.
@@ -2724,6 +2744,7 @@ fn view(bar: &Bar, id: Id) -> Element<'_, Message> {
         Some(Surface::Weather) => return weather::view(bar),
         Some(Surface::Tooltip(Tooltip::System)) => return sysmon::tooltip(bar),
         Some(Surface::Launcher) => return launcher::view(bar),
+        Some(Surface::Settings) => return settings::view(bar),
         Some(Surface::Snip) => return snip::view(bar, id),
         Some(Surface::Wallpaper(name)) => {
             return match bar.wallpaper_layers.get(name) {

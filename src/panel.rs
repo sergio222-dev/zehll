@@ -63,6 +63,7 @@ fn header(bar: &Bar) -> Element<'_, Message> {
         .center_y(40);
 
     let actions = row![
+        action_button(bar, "settings", Message::ToggleSettings),
         action_button(bar, "refresh", Message::ReloadShell),
         action_button(bar, "power_settings_new", Message::PowerMenu),
     ]
