@@ -2698,16 +2698,14 @@ fn view(bar: &Bar, id: Id) -> Element<'_, Message> {
     let content = container(
         row![
             container(window).width(Length::FillPortion(1)).clip(true),
-            // The workspaces sit on the bar's center: both sides of the middle third fill equally.
+            // The middle group takes its content's width so it never squeezes its pills;
+            // the window title and the tray share what is left.
             row![
-                container(Row::new().push(sysmon::bar_button(bar)).push(media::bar_button(bar)).spacing(6).align_y(Alignment::Center))
-                    .align_right(Length::Fill),
+                Row::new().push(sysmon::bar_button(bar)).push(media::bar_button(bar)).spacing(6).align_y(Alignment::Center),
                 workspace_indicator(bar, id),
-                container(Row::new().push(clock).push(meeting_pill(bar)).push(agents::bar_button(bar)).spacing(6).align_y(Alignment::Center))
-                    .align_left(Length::Fill),
+                Row::new().push(clock).push(meeting_pill(bar)).push(agents::bar_button(bar)).spacing(6).align_y(Alignment::Center),
             ]
             .spacing(6)
-            .width(Length::FillPortion(1))
             .align_y(Alignment::Center),
             row![
                 container(tray_view(bar, id)).align_right(Length::Fill),
