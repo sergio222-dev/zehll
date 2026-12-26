@@ -11,7 +11,7 @@ Zehll is inspired by the `ii` (illogical-impulse) shell from [end-4/dots-hyprlan
 - [System tray](docs/system-tray.md) (StatusNotifierItem): icons, left/middle click activation and right-click context menus (DBusMenu) with submenus and toggles.
 - [Side panel](docs/side-panel.md) with uptime, reload and power actions, quick settings, [notifications](docs/notifications.md), a month calendar and a to-do list shared with ii (`~/.local/state/quickshell/user/todo.json`) and a pomodoro timer (25/5 min, a 15 min break every 4 cycles) that notifies when each phase ends.
 - [Google Calendar meetings](docs/meetings.md): the next meeting beside the clock, a calendar popover with each day's agenda, and alerts when a meeting is about to start.
-- [Agent indicator](docs/agents.md): one logo per live Claude Code or Copilot CLI session right of the meetings pill, colored by what the session is doing.
+- [Agent indicator](docs/agents.md): one logo per live Claude Code, Copilot CLI or Hermes Agent session right of the meetings pill, colored by what the session is doing.
 - [Media player](docs/media-player.md) (MPRIS): a play/pause button left of the date opens a player popover, with cover art, seek bar, previous/next, shuffle and repeat.
 - [App launcher](docs/launcher.md): fuzzy search over apps, session commands, files, clipboard history, Hyprland keybindings and a calculator.
 - [Emoji picker](docs/emojis.md): a launcher page that searches emojis and types the one you pick, with most used and skin tones.
@@ -74,6 +74,7 @@ Debug builds start noticeably slower because the GPU renderer is unoptimized.
 - [system-tray](https://github.com/jakestanger/system-tray): StatusNotifierItem and DBusMenu client
 - [freedesktop-icons](https://github.com/oknozor/freedesktop-icons): icon theme lookup
 - [emojilib](https://github.com/muan/emojilib): emoji search keywords (MIT, see [`assets/emoji/emojilib-LICENSE.txt`](assets/emoji/emojilib-LICENSE.txt))
+- [Noto Sans Symbols](https://github.com/notofonts/symbols): the Hermes Agent caduceus (OFL, see [`assets/agents/NotoSansSymbols-OFL.txt`](assets/agents/NotoSansSymbols-OFL.txt))
 - [tokio](https://github.com/tokio-rs/tokio), [chrono](https://github.com/chronotope/chrono), [serde_json](https://github.com/serde-rs/json)
 
 ## How it was made

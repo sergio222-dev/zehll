@@ -1,4 +1,4 @@
-//! Live Claude Code and Copilot CLI sessions beside the meetings pill, one tinted logo each.
+//! Live Claude Code, Copilot CLI and Hermes Agent sessions beside the meetings pill, one tinted logo each.
 //!
 //! The sessions come from the state file that ai_alert's hooks write
 //! (`$XDG_RUNTIME_DIR/ai_alert/state.json`); Zehll only reads it.
@@ -19,11 +19,15 @@ static CLAUDE: LazyLock<svg::Handle> =
     LazyLock::new(|| svg::Handle::from_memory(include_bytes!("../assets/agents/claude.svg").as_slice()));
 static COPILOT: LazyLock<svg::Handle> =
     LazyLock::new(|| svg::Handle::from_memory(include_bytes!("../assets/agents/copilot.svg").as_slice()));
+/// The ☤ glyph from Noto Sans Symbols (OFL, see `assets/agents/NotoSansSymbols-OFL.txt`), the mark Hermes' own CLI shows.
+static HERMES: LazyLock<svg::Handle> =
+    LazyLock::new(|| svg::Handle::from_memory(include_bytes!("../assets/agents/hermes.svg").as_slice()));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
     Claude,
     Copilot,
+    Hermes,
 }
 
 impl Agent {
@@ -31,6 +35,7 @@ impl Agent {
         match name {
             "claude" => Some(Agent::Claude),
             "copilot" => Some(Agent::Copilot),
+            "hermes" => Some(Agent::Hermes),
             _ => None,
         }
     }
@@ -39,6 +44,7 @@ impl Agent {
         match self {
             Agent::Claude => "Claude Code",
             Agent::Copilot => "Copilot CLI",
+            Agent::Hermes => "Hermes Agent",
         }
     }
 
@@ -46,6 +52,7 @@ impl Agent {
         match self {
             Agent::Claude => CLAUDE.clone(),
             Agent::Copilot => COPILOT.clone(),
+            Agent::Hermes => HERMES.clone(),
         }
     }
 }
@@ -147,8 +154,9 @@ fn state_path() -> PathBuf {
     PathBuf::from(runtime).join("ai_alert/state.json")
 }
 
-/// Whether `pid` is still a `claude` or `copilot` process. Like ai_alert, checks argv[0] too:
-/// Copilot's main thread is named `MainThread`.
+/// Whether `pid` is still a `claude`, `copilot` or `hermes` process. Like ai_alert, checks argv[0] too:
+/// Copilot's main thread is named `MainThread`. For Hermes, ai_alert records the CLI client's pid, not the
+/// gateway's, so closing the terminal hides the session.
 fn is_agent(proc: &Path, pid: u32) -> bool {
     let dir = proc.join(pid.to_string());
     let comm = std::fs::read_to_string(dir.join("comm")).unwrap_or_default();
@@ -275,6 +283,22 @@ mod tests {
         fake_process(&dir, 30, "MainThread", "/usr/lib/node_modules/.bin/copilot");
         assert!(is_agent(&dir, 30));
         assert!(!is_agent(&dir, 31));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hermes_sessions_live_as_long_as_their_client() {
+        let dir = scratch();
+        let proc = dir.join("proc");
+        let state = r#"{"sessions": {"h": {"id": "h", "agent": "hermes", "state": "waiting", "cwd": "zehll", "pid": 40, "ts": 1.0}}}"#;
+        std::fs::write(dir.join("state.json"), state).unwrap();
+        fake_process(&proc, 40, "hermes", "/home/me/.hermes/tools/python3");
+        let sessions = load_from(&dir.join("state.json"), &proc).unwrap();
+        assert_eq!((sessions[0].agent, sessions[0].state, sessions[0].project.as_str()), (Agent::Hermes, State::Waiting, "zehll"));
+        assert_eq!(Agent::Hermes.name(), "Hermes Agent");
+        // The terminal was closed without /exit.
+        std::fs::remove_dir_all(proc.join("40")).unwrap();
+        assert_eq!(load_from(&dir.join("state.json"), &proc), Some(Vec::new()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
