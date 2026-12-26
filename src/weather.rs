@@ -1,13 +1,13 @@
 //! Weather pill and popover, with data from wttr.in like ii.
 
 use std::process::Stdio;
-use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use iced::widget::{Column, Row, Space, Stack, button, column, container, mouse_area, row, text};
 use iced::{Alignment, Border, Color, Element, Length, Shadow};
 use tokio::process::Command;
 
+use crate::config::WeatherConfig;
 use crate::{BODY_FONT, Bar, CONDENSED, CONDENSED_BOLD, Message, PILL_BACKGROUND, glow_style, icon_sized, panel_style, shape};
 
 pub const WIDTH: u32 = 520;
@@ -17,22 +17,6 @@ const PILL_HEIGHT: f32 = 30.0;
 const CELL_HEIGHT: f32 = 50.0;
 // curl gives up on a stuck request, so a refresh always ends and the pill leaves loading.
 const FETCH_TIMEOUT: &str = "15";
-
-/// Weather settings; the bar holds one value and passes it in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Settings {
-    pub enabled: bool,
-    pub city: String,
-    pub fahrenheit: bool,
-    pub interval_minutes: u32,
-    pub hover: bool,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self { enabled: true, city: String::new(), fahrenheit: false, interval_minutes: 10, hover: false }
-    }
-}
 
 /// Current conditions from wttr.in's `j1` format, kept as the strings it sends.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -85,11 +69,9 @@ impl Weather {
     }
 }
 
-impl Settings {
-    /// Time between automatic refreshes, at least a minute.
-    pub fn interval(&self) -> Duration {
-        Duration::from_secs(u64::from(self.interval_minutes.max(1)) * 60)
-    }
+/// Whether a config change needs a new fetch: the city changed, or weather was just turned on.
+pub fn needs_refetch(before: &WeatherConfig, after: &WeatherConfig) -> bool {
+    after.enabled && (!before.enabled || before.city != after.city)
 }
 
 /// Fetches and parses `url` with curl; `None` when either fails.
@@ -226,9 +208,9 @@ fn glyph(report: &Report, now: DateTime<Local>) -> &'static str {
 }
 
 /// Condition icon and temperature; `--°` until the first report. Click opens the popover,
-/// right-click refreshes. Hidden when disabled.
+/// right-click refreshes, hovering opens it when the config asks for it. Hidden when disabled.
 pub fn bar_button(bar: &Bar) -> Option<Element<'_, Message>> {
-    let settings = &bar.weather_settings;
+    let settings = &bar.config.weather;
     if !settings.enabled {
         return None;
     }
@@ -262,13 +244,13 @@ pub fn bar_button(bar: &Bar) -> Option<Element<'_, Message>> {
             }
             style
         });
-    Some(mouse_area(pill).on_right_press(Message::RefreshWeather).into())
+    Some(mouse_area(pill).on_right_press(Message::RefreshWeather).on_enter(Message::HoverWeather).into())
 }
 
 /// Location, temperature, condition, the eight metrics, when it was updated and REFRESH.
 pub fn view(bar: &Bar) -> Element<'_, Message> {
     let theme = bar.theme;
-    let fahrenheit = bar.weather_settings.fahrenheit;
+    let fahrenheit = bar.config.weather.fahrenheit;
     let muted = |content: Element<'static, Message>| {
         container(content).style(move |_| container::Style { text_color: Some(theme.text_muted), ..Default::default() })
     };
@@ -492,10 +474,15 @@ mod tests {
     }
 
     #[test]
-    fn default_settings() {
-        let settings = Settings::default();
-        assert!(settings.enabled && !settings.fahrenheit && !settings.hover);
-        assert_eq!(settings.city, "");
-        assert_eq!(settings.interval_minutes, 10);
+    fn refetches_when_the_city_changes_or_weather_turns_on() {
+        let before = WeatherConfig::default();
+        let city = WeatherConfig { city: "Lima".into(), ..before.clone() };
+        assert!(needs_refetch(&before, &city));
+        let off = WeatherConfig { enabled: false, ..before.clone() };
+        assert!(needs_refetch(&off, &before));
+        // Units and interval change only how the report is shown or how often it is fetched.
+        assert!(!needs_refetch(&before, &WeatherConfig { fahrenheit: true, interval_minutes: 20, hover: true, ..before.clone() }));
+        // Nothing to fetch while disabled.
+        assert!(!needs_refetch(&before, &WeatherConfig { city: "Lima".into(), ..off }));
     }
 }

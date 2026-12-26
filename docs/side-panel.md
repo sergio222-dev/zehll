@@ -15,7 +15,7 @@ layerrule = animation slide right, ^zehll-panel$
 layerrule = noanim, ^zehll-panel-catcher$
 ```
 
-The power button runs [wlogout](https://github.com/ArtsyMacaw/wlogout).
+The gear button opens the [settings window](settings.md), the reload button restarts Zehll and the power button runs [wlogout](https://github.com/ArtsyMacaw/wlogout).
 
 Quick settings toggle Wi-Fi, Bluetooth, audio output and microphone mute, night light and keep awake:
 
