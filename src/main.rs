@@ -978,6 +978,10 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
             if bar.weather_popover.as_ref().is_some_and(|open| open.panel == id || open.catcher == id) {
                 return close_weather(bar);
             }
+            // Without this, a dropped launcher leaves its catcher covering the monitor.
+            if bar.launcher_surface.as_ref().is_some_and(|open| open.panel == id || open.catcher == id) {
+                return close_launcher(bar);
+            }
             if settings::owns(bar, id) {
                 return settings::close(bar);
             }
@@ -3207,6 +3211,38 @@ mod tests {
         assert_eq!(mono_width(4, 14.0), 36.0);
         assert_eq!(mono_width(0, 14.0), 0.0);
         assert_eq!(mono_width(5, 10.0), 32.0);
+    }
+
+    fn bar_with_open_launcher() -> (Bar, OpenPanel) {
+        let (mut bar, _) = Bar::new();
+        let open = OpenPanel { panel: Id::unique(), catcher: Id::unique() };
+        bar.surfaces.insert(open.catcher, Surface::Catcher);
+        bar.surfaces.insert(open.panel, Surface::Launcher);
+        bar.launcher_surface = Some(OpenPanel { panel: open.panel, catcher: open.catcher });
+        (bar, open)
+    }
+
+    #[test]
+    fn launcher_closes_when_the_compositor_drops_its_panel() {
+        let (mut bar, open) = bar_with_open_launcher();
+        let _ = update(&mut bar, Message::WindowClosed(open.panel));
+        assert!(bar.launcher_surface.is_none());
+        assert!(!bar.surfaces.contains_key(&open.panel));
+    }
+
+    #[test]
+    fn launcher_closes_when_the_compositor_drops_its_catcher() {
+        let (mut bar, open) = bar_with_open_launcher();
+        let _ = update(&mut bar, Message::WindowClosed(open.catcher));
+        assert!(bar.launcher_surface.is_none());
+        assert!(!bar.surfaces.contains_key(&open.catcher));
+    }
+
+    #[test]
+    fn unrelated_closed_window_keeps_the_launcher_open() {
+        let (mut bar, open) = bar_with_open_launcher();
+        let _ = update(&mut bar, Message::WindowClosed(Id::unique()));
+        assert!(bar.launcher_surface.as_ref().is_some_and(|kept| kept.panel == open.panel && kept.catcher == open.catcher));
     }
 
     #[test]
