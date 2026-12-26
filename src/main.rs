@@ -48,6 +48,7 @@ mod tray;
 mod usage;
 mod wallhaven;
 mod wallpaper;
+mod weather;
 mod workspaces;
 
 use std::borrow::Cow;
@@ -227,6 +228,10 @@ struct Bar {
     usage: usage::Usage,
     // System monitor sub-panel and its click catcher.
     system_popover: Option<OpenPanel>,
+    // Weather settings, the last report and the weather popover with its click catcher.
+    weather_settings: weather::Settings,
+    weather: weather::Weather,
+    weather_popover: Option<OpenPanel>,
     // Cover art URL last requested and its image once loaded.
     media_art_url: String,
     media_art: Option<image::Handle>,
@@ -267,6 +272,7 @@ enum Surface {
     Calendar,
     Media,
     System,
+    Weather,
     Launcher,
     Snip,
     // A monitor's wallpaper, by monitor name.
@@ -364,6 +370,9 @@ impl Bar {
             media_popover: None,
             usage: usage::Usage::default(),
             system_popover: None,
+            weather_settings: weather::Settings::default(),
+            weather: weather::Weather::default(),
+            weather_popover: None,
             media_art_url: String::new(),
             media_art: None,
             media_seek: None,
@@ -392,6 +401,7 @@ impl Bar {
         let restore = restore.chain(fetch_meetings(&bar));
         // The last wallpaper comes back (scaled sizes are cached) without recoloring again.
         let mut bar = bar;
+        let restore = Task::batch([restore, refresh_weather(&mut bar)]);
         let restore = match bar.wallpaper.path.clone() {
             Some(path) => Task::batch([restore, prepare_wallpaper(&mut bar, path, false)]),
             None => restore,
@@ -526,6 +536,10 @@ enum Message {
     UsageTick,
     UsageDetails((Vec<usage::Disk>, Option<usage::Gpu>)),
     ToggleSystem,
+    ToggleWeather,
+    RefreshWeather,
+    // A weather fetch's report, `None` when it failed.
+    Weather(Option<weather::Report>),
     ToggleLauncher,
     LauncherQuery(String),
     LauncherNav(launcher::Nav),
@@ -630,7 +644,7 @@ fn subscription(bar: &Bar) -> Subscription<Message> {
         }),
         None => Subscription::none(),
     };
-    let calendar_keys = match bar.calendar.is_some() || bar.media_popover.is_some() || bar.system_popover.is_some() {
+    let calendar_keys = match bar.calendar.is_some() || bar.media_popover.is_some() || bar.system_popover.is_some() || bar.weather_popover.is_some() {
         true => keyboard::listen().map(Message::Key),
         false => Subscription::none(),
     };
@@ -672,8 +686,13 @@ fn subscription(bar: &Bar) -> Subscription<Message> {
         ]),
         None => Subscription::none(),
     };
+    let weather = match bar.weather_settings.enabled {
+        true => time::every(bar.weather_settings.interval()).map(|_| Message::RefreshWeather),
+        false => Subscription::none(),
+    };
     Subscription::batch([
         time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+        weather,
         time::every(MEETINGS_POLL).map(|_| Message::FetchMeetings),
         time::every(USAGE_INTERVAL).map(|_| Message::UsageTick),
         Subscription::run(hyprland::active_window_events).map(Message::ActiveWindow),
@@ -763,7 +782,7 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
         Message::ActiveWindow(window) => bar.window = window,
         Message::ShowTooltip(tooltip) => {
             // The tooltips open under the clock, where the calendar and player popovers are.
-            if bar.tooltip.is_some() || bar.calendar.is_some() || bar.media_popover.is_some() || bar.system_popover.is_some() {
+            if bar.tooltip.is_some() || bar.calendar.is_some() || bar.media_popover.is_some() || bar.system_popover.is_some() || bar.weather_popover.is_some() {
                 return Task::none();
             }
             // A layer surface instead of an xdg_popup: layershellev grabs the pointer for every
@@ -935,6 +954,9 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
             if bar.system_popover.as_ref().is_some_and(|open| open.panel == id || open.catcher == id) {
                 return close_system(bar);
             }
+            if bar.weather_popover.as_ref().is_some_and(|open| open.panel == id || open.catcher == id) {
+                return close_weather(bar);
+            }
             // The compositor dropped one selector surface: the snip is over on every monitor.
             if bar.snips.remove(&id).is_some() {
                 return close_snip(bar);
@@ -956,11 +978,11 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
         }
         // Sent by the click catcher, which the panel and the popovers use.
         Message::ClosePanel => {
-            return Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), close_launcher(bar)]);
+            return Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), close_weather(bar), close_launcher(bar)]);
         }
         Message::Key(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
-            if bar.calendar.is_some() || bar.media_popover.is_some() || bar.system_popover.is_some() {
-                return Task::batch([close_calendar(bar), close_media(bar), close_system(bar)]);
+            if bar.calendar.is_some() || bar.media_popover.is_some() || bar.system_popover.is_some() || bar.weather_popover.is_some() {
+                return Task::batch([close_calendar(bar), close_media(bar), close_system(bar), close_weather(bar)]);
             }
             // Escape closes the sub-panel first, then the panel.
             if bar.subpanel.take().is_none() {
@@ -1103,6 +1125,11 @@ fn update(bar: &mut Bar, message: Message) -> Task<Message> {
         Message::ToggleSystem => {
             return if bar.system_popover.is_some() { close_system(bar) } else { open_system(bar) };
         }
+        Message::ToggleWeather => {
+            return if bar.weather_popover.is_some() { close_weather(bar) } else { open_weather(bar) };
+        }
+        Message::RefreshWeather => return refresh_weather(bar),
+        Message::Weather(report) => bar.weather.apply(report, Local::now()),
         Message::FocusWorkspace(workspace) => {
             hyprland::focus_workspace(workspace);
         }
@@ -2024,7 +2051,7 @@ fn open_calendar(bar: &mut Bar) -> Task<Message> {
     })
     .chain(Task::done(Message::NewLayerShell { settings: popover, id: open.panel }));
     bar.calendar = Some(open);
-    Task::batch([close_panel(bar), close_media(bar), close_system(bar), Task::done(Message::HideTooltip), task, fetch])
+    Task::batch([close_panel(bar), close_media(bar), close_system(bar), close_weather(bar), Task::done(Message::HideTooltip), task, fetch])
 }
 
 /// Opens the player popover under the media button, closing the panel, the calendar and the tooltip.
@@ -2054,7 +2081,7 @@ fn open_media(bar: &mut Bar) -> Task<Message> {
     })
     .chain(Task::done(Message::NewLayerShell { settings: popover, id: open.panel }));
     bar.media_popover = Some(open);
-    Task::batch([close_panel(bar), close_calendar(bar), close_system(bar), Task::done(Message::HideTooltip), task])
+    Task::batch([close_panel(bar), close_calendar(bar), close_system(bar), close_weather(bar), Task::done(Message::HideTooltip), task])
 }
 
 /// Opens the system monitor under the bar, closing the panel, the other popovers and the tooltip.
@@ -2089,6 +2116,7 @@ fn open_system(bar: &mut Bar) -> Task<Message> {
         close_panel(bar),
         close_calendar(bar),
         close_media(bar),
+        close_weather(bar),
         Task::done(Message::HideTooltip),
         task,
         Task::perform(usage::details(), Message::UsageDetails),
@@ -2142,7 +2170,7 @@ fn open_launcher(bar: &mut Bar, page: launcher::Page) -> Task<Message> {
     .chain(Task::done(Message::NewLayerShell { settings: surface, id: open.panel }))
     .chain(page_task);
     bar.launcher_surface = Some(open);
-    Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), Task::done(Message::HideTooltip), task, load_apps()])
+    Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), close_weather(bar), Task::done(Message::HideTooltip), task, load_apps()])
 }
 
 /// Closes every popover, then freezes the monitors; the selector opens with the frames.
@@ -2151,6 +2179,7 @@ fn start_snip(bar: &mut Bar) -> Task<Message> {
         || bar.calendar.is_some()
         || bar.media_popover.is_some()
         || bar.system_popover.is_some()
+        || bar.weather_popover.is_some()
         || bar.launcher_surface.is_some()
         || bar.tray_menu.is_some()
         || bar.tooltip.is_some();
@@ -2159,6 +2188,7 @@ fn start_snip(bar: &mut Bar) -> Task<Message> {
         close_calendar(bar),
         close_media(bar),
         close_system(bar),
+        close_weather(bar),
         close_launcher(bar),
         close_tray_menu(bar),
         Task::done(Message::HideTooltip),
@@ -2596,6 +2626,57 @@ fn close_media(bar: &mut Bar) -> Task<Message> {
     }))
 }
 
+/// Opens the weather popover under the pill, closing the panel, the other popovers and the tooltip.
+fn open_weather(bar: &mut Bar) -> Task<Message> {
+    let Some(output) = hyprland::focused_monitor() else {
+        return Task::none();
+    };
+    // The pill was just clicked or hovered, so the pointer is over it.
+    let cursor = hyprland::cursor_x_on_focused_monitor().unwrap_or_default();
+    let width = hyprland::focused_monitor_width().unwrap_or(weather::WIDTH as i32);
+    let popover = NewLayerShellSettings {
+        size: layer_size((weather::WIDTH, weather::HEIGHT)),
+        layer: Layer::Overlay,
+        anchor: Anchor::Top | Anchor::Left,
+        exclusive_zone: Some(0),
+        margin: Some(margin(14, 0, 0, hang_under(cursor, weather::WIDTH as i32, width))),
+        keyboard_interactivity: KeyboardInteractivity::OnDemand,
+        output_option: OutputOption::OutputName(output.clone()),
+        events_transparent: false,
+        namespace: Some(String::from("zehll-weather")),
+        blur_option: Default::default(),
+    };
+    let open = OpenPanel { panel: Id::unique(), catcher: Id::unique() };
+    bar.surfaces.insert(open.catcher, Surface::Catcher);
+    bar.surfaces.insert(open.panel, Surface::Weather);
+    let task = Task::done(Message::NewLayerShell {
+        settings: catcher_settings(output, "zehll-weather-catcher"),
+        id: open.catcher,
+    })
+    .chain(Task::done(Message::NewLayerShell { settings: popover, id: open.panel }));
+    bar.weather_popover = Some(open);
+    Task::batch([close_panel(bar), close_calendar(bar), close_media(bar), close_system(bar), Task::done(Message::HideTooltip), task])
+}
+
+fn close_weather(bar: &mut Bar) -> Task<Message> {
+    let Some(open) = bar.weather_popover.take() else {
+        return Task::none();
+    };
+    Task::batch([open.panel, open.catcher].map(|id| match bar.surfaces.contains_key(&id) {
+        true => Task::done(Message::RemoveWindow(id)),
+        false => Task::none(),
+    }))
+}
+
+/// Fetches the weather in the background unless a fetch is already running or it is disabled.
+fn refresh_weather(bar: &mut Bar) -> Task<Message> {
+    if bar.weather.loading || !bar.weather_settings.enabled {
+        return Task::none();
+    }
+    bar.weather.loading = true;
+    Task::perform(weather::fetch(weather::url(&bar.weather_settings.city)), Message::Weather)
+}
+
 fn close_calendar(bar: &mut Bar) -> Task<Message> {
     let Some(open) = bar.calendar.take() else {
         return Task::none();
@@ -2639,6 +2720,7 @@ fn view(bar: &Bar, id: Id) -> Element<'_, Message> {
         Some(Surface::Calendar) => return agenda::view(bar),
         Some(Surface::Media) => return media::view(bar),
         Some(Surface::System) => return sysmon::view(bar),
+        Some(Surface::Weather) => return weather::view(bar),
         Some(Surface::Tooltip(Tooltip::System)) => return sysmon::tooltip(bar),
         Some(Surface::Launcher) => return launcher::view(bar),
         Some(Surface::Snip) => return snip::view(bar, id),
@@ -2703,7 +2785,7 @@ fn view(bar: &Bar, id: Id) -> Element<'_, Message> {
             row![
                 Row::new().push(sysmon::bar_button(bar)).push(media::bar_button(bar)).spacing(6).align_y(Alignment::Center),
                 workspace_indicator(bar, id),
-                Row::new().push(clock).push(meeting_pill(bar)).push(agents::bar_button(bar)).spacing(6).align_y(Alignment::Center),
+                Row::new().push(clock).push(meeting_pill(bar)).push(agents::bar_button(bar)).push(weather::bar_button(bar)).spacing(6).align_y(Alignment::Center),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
