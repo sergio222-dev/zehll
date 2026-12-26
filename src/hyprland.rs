@@ -60,6 +60,21 @@ pub fn focus_window(address: &str) -> bool {
     dispatch(&format!("hl.dsp.focus({{ window = \"address:{address}\" }})"), &format!("focuswindow address:{address}"))
 }
 
+/// Sets the window's `no_screen_share` prop: `"0"`/`"1"`, or `"unset"` to go back to what the
+/// window rules say.
+pub fn set_no_screen_share(address: &str, value: &str) -> bool {
+    let (lua, legacy) = no_screen_share_commands(address, value);
+    dispatch(&lua, &legacy)
+}
+
+/// The Lua and classic dispatchers that set `no_screen_share` on the window at `address`.
+fn no_screen_share_commands(address: &str, value: &str) -> (String, String) {
+    (
+        format!("hl.dsp.window.set_prop({{ window = \"address:{address}\", prop = \"no_screen_share\", value = \"{value}\" }})"),
+        format!("setprop address:{address} no_screen_share {value}"),
+    )
+}
+
 /// Ends the Hyprland session.
 pub fn exit() -> bool {
     dispatch("hl.dsp.exit()", "exit")
@@ -305,6 +320,17 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(1));
         drop(listener);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_screen_share_is_set_per_window_by_address() {
+        assert_eq!(
+            no_screen_share_commands("0x5a1b", "unset"),
+            (
+                "hl.dsp.window.set_prop({ window = \"address:0x5a1b\", prop = \"no_screen_share\", value = \"unset\" })".to_owned(),
+                "setprop address:0x5a1b no_screen_share unset".to_owned(),
+            )
+        );
     }
 
     #[test]

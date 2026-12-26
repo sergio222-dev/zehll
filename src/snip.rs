@@ -139,6 +139,40 @@ pub fn regions(monitor: &Monitor, clients: &serde_json::Value, layers: &serde_js
     layers.chain(windows).collect()
 }
 
+/// Addresses of the mapped windows, the ones a frame can show.
+pub fn mapped_windows(clients: &serde_json::Value) -> Vec<String> {
+    let Some(clients) = clients.as_array() else {
+        return Vec::new();
+    };
+    clients
+        .iter()
+        .filter(|client| client["mapped"].as_bool() != Some(false))
+        .filter_map(|client| Some(client["address"].as_str()?.to_owned()))
+        .collect()
+}
+
+/// Windows whose `no_screen_share` rule is lifted for the capture; dropping it puts the rules back.
+struct Revealed(Vec<String>);
+
+impl Revealed {
+    /// grim is a screencopy client, so windows ruled out of screen sharing come out black;
+    /// a snip is the user's own picture and must show them. Blocks on the Hyprland socket.
+    fn new(windows: Vec<String>) -> Self {
+        for address in &windows {
+            hyprland::set_no_screen_share(address, "0");
+        }
+        Self(windows)
+    }
+}
+
+impl Drop for Revealed {
+    fn drop(&mut self) {
+        for address in &self.0 {
+            hyprland::set_no_screen_share(address, "unset");
+        }
+    }
+}
+
 /// The rectangle between a drag's start and end, whichever way it went.
 pub fn selection(start: Point, end: Point) -> Rect {
     Rect { x: start.x.min(end.x), y: start.y.min(end.y), width: (end.x - start.x).abs(), height: (end.y - start.y).abs() }
@@ -189,35 +223,47 @@ impl std::fmt::Debug for Shot {
 
 /// Freezes every monitor: one `grim` per output, all at once, before any surface opens.
 pub async fn capture() -> Vec<Shot> {
-    let Ok(Some((monitors, clients, layers))) = tokio::task::spawn_blocking(hyprland::layout).await else {
+    let read = || {
+        let (monitors, clients, layers) = hyprland::layout()?;
+        let revealed = Revealed::new(mapped_windows(&clients));
+        Some((monitors, clients, layers, revealed))
+    };
+    let Ok(Some((monitors, clients, layers, revealed))) = tokio::task::spawn_blocking(read).await else {
         eprintln!("zehll: cannot read the Hyprland layout for the snip");
         return Vec::new();
     };
-    let grabs = parse_monitors(&monitors).into_iter().map(|monitor| {
+    let monitors = parse_monitors(&monitors);
+    let frames = iced::futures::future::join_all(monitors.iter().map(|monitor| grab(&monitor.name))).await;
+    // The rules go back before decoding, so hidden windows are shareable only while grim runs.
+    let _ = tokio::task::spawn_blocking(move || drop(revealed)).await;
+    let shots = monitors.into_iter().zip(frames).map(|(monitor, frame)| {
         let regions = regions(&monitor, &clients, &layers);
         async move {
-            let frame = grab(&monitor.name).await?;
+            let frame = decode(&monitor.name, frame?).await?;
             let handle = Handle::from_rgba(frame.width(), frame.height(), frame.into_raw());
             Some(Shot { monitor, handle, regions })
         }
     });
-    iced::futures::future::join_all(grabs).await.into_iter().flatten().collect()
+    iced::futures::future::join_all(shots).await.into_iter().flatten().collect()
 }
 
-/// The output's current frame; PPM skips compressing a picture that is decoded right away.
-async fn grab(output: &str) -> Option<RgbaImage> {
+/// The output's current frame as PPM, which skips compressing a picture that is decoded right away.
+async fn grab(output: &str) -> Option<Vec<u8>> {
     let shot = tokio::process::Command::new("grim").args(["-o", output, "-t", "ppm", "-"]).output().await;
-    let bytes = match shot {
-        Ok(shot) if shot.status.success() => shot.stdout,
+    match shot {
+        Ok(shot) if shot.status.success() => Some(shot.stdout),
         Ok(shot) => {
             eprintln!("zehll: grim failed on {output}: {}", String::from_utf8_lossy(&shot.stderr).trim());
-            return None;
+            None
         }
         Err(err) => {
             eprintln!("zehll: cannot run grim: {err}");
-            return None;
+            None
         }
-    };
+    }
+}
+
+async fn decode(output: &str, bytes: Vec<u8>) -> Option<RgbaImage> {
     let decode = move || ::image::load_from_memory_with_format(&bytes, ::image::ImageFormat::Pnm).map(|frame| frame.to_rgba8());
     match tokio::task::spawn_blocking(decode).await {
         Ok(Ok(frame)) => Some(frame),
@@ -683,6 +729,18 @@ mod tests {
         assert_eq!(labels, ["rofi", "mpv", "pavucontrol", "kitty"]);
         assert_eq!(regions[0].rect, rect(1000.0, 400.0, 600.0, 500.0));
         assert_eq!(regions[3].rect, rect(10.0, 50.0, 800.0, 600.0));
+    }
+
+    #[test]
+    fn every_mapped_window_is_revealed_whatever_its_workspace() {
+        let clients = json!([
+            { "address": "0x1", "class": "discord", "workspace": { "id": 5 }, "mapped": true, "hidden": false },
+            { "address": "0x2", "class": "firefox", "workspace": { "id": -98 }, "mapped": true, "hidden": true },
+            { "address": "0x3", "class": "unmapped", "workspace": { "id": 1 }, "mapped": false },
+            { "class": "no-address", "mapped": true },
+        ]);
+        assert_eq!(mapped_windows(&clients), ["0x1", "0x2"]);
+        assert!(mapped_windows(&json!({})).is_empty());
     }
 
     #[test]
